@@ -1,0 +1,14 @@
+# Start everything:  docker compose up --build
+# Then open http://localhost:8080  (API docs: http://localhost:8000/docs)
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
