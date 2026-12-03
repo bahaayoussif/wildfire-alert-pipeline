@@ -81,7 +81,7 @@ Real data, fetched on 2026-12-03 (`VIIRS_NOAA20_NRT`, world, 7 days, 27 November
 - `app/pipeline.py`: FIRMS loading, DBSCAN clustering on great-circle distance and acquisition time, event summaries, severity and alerts. Two detections are neighbours when they are within the grouping distance (default 5 km) and were acquired within the time window (default 24 hours) of each other, so a place that burns on separate days gives separate events while a fire that keeps burning stays one.
 - `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. `eps_km`, `window_hours` and `min_samples` are query parameters. The data file is re-read when it changes, and clustered events are kept per setting until then.
 - `scripts/fetch_firms.py`: downloads the latest detections, once or on a repeating interval.
-- The page: every event has a rank (1 is the highest total radiative power). Filters for severity, how recently the event was last seen, and minimum detections apply to both the map and the alerts table. Click a column heading to sort the table.
+- The page: filters for region, severity, how recently the event was last seen, and minimum detections apply to both the map and the alerts table. "Visible map area" as the region lists only the alerts in the part of the map you are looking at. The table's rank can be based on total power, detections, radius or recency, and counts among the alerts that pass the filters; click a column heading to reorder, or a row to zoom the map to that event. The API also returns each event's overall `rank` by total radiative power.
 
 ## Use real data
 
@@ -104,6 +104,7 @@ The default source is `VIIRS_NOAA20_NRT`. FIRMS returns at most 5 days per reque
 - The bundled detections are **invented, not real fires**. Downloaded detections are real.
 - Events still chain. Dense burning seen in a single satellite pass joins into one wide event, and a fire detected again within the time window stays one event for as long as it burns: with the defaults on the 7-day world run the largest event had 1,559 detections, the widest reached 67 km from its centre and the longest ran 145 hours. A shorter window or distance splits them further.
 - The page was checked in headless Chrome on the real run, not by a person: it loads without errors, shows all 16,144 events on the map and 5,165 alerts in pages of 50, both dropdowns work, and the map keeps its zoom across the one-minute reload. Events are drawn at their real radius, with a 3-pixel minimum so they stay visible when zoomed out; at world zoom neighbouring events in busy regions still overlap.
+- The named regions are rough rectangles, not real borders: they overlap a little at the edges, Russia east of 45°E counts as Asia, and a few places fall in two regions or none.
 - Alerts are shown in the page only. Sending them by email, SMS or webhook is the natural next step.
 - A week of global VIIRS data is hundreds of thousands of rows. The first request after each refresh, and after each change of the grouping distance or time window, waits for clustering (about 7 s on the real run); restrict the area or the number of days for a more responsive demo.
 - Severity thresholds are simple fixed rules, not calibrated against burned-area data.

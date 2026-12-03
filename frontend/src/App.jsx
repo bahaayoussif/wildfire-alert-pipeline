@@ -8,9 +8,29 @@ const RANK = { low: 0, medium: 1, high: 2 }
 const PAGE = 50 // alert rows per page
 const whole = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 const time = (iso) => Date.parse(iso + 'Z') // API times are UTC without a zone suffix
-// Sortable table columns. Rank is the event's position by total radiative power among all events.
+// What the rank can be based on. Rank 1 is the largest value among the alerts that pass the filters.
+const RANK_BY = [
+  { key: 'total_frp', label: 'total power' },
+  { key: 'detections', label: 'detections' },
+  { key: 'radius_km', label: 'radius' },
+  { key: 'last_seen', label: 'most recent' },
+]
+// Regions are rough rectangles [west, south, east, north], not real borders, and overlap a little at the edges.
+const WORLD = [-170, -56, 180, 75]
+const REGIONS = {
+  'North and Central America': [-170, 7, -52, 84],
+  'South America': [-82, -57, -34, 13],
+  Europe: [-25, 36, 45, 72],
+  Africa: [-20, -36, 52, 37.5],
+  'Middle East': [26, 12, 63, 42],
+  Asia: [45, -11, 150, 78],
+  'Australia and Oceania': [110, -50, 180, -10],
+}
+const inside = (e, [west, south, east, north]) => e.lat >= south && e.lat <= north &&
+  (east - west >= 360 || [0, 360, -360].some((turn) => e.lon + turn >= west && e.lon + turn <= east)) // the map can be panned past 180
+// Sortable table columns.
 const COLUMNS = [
-  { key: 'rank', label: 'Rank', num: true, value: (a) => a.rank, first: 'asc' },
+  { key: 'rank', label: 'Rank', num: true, value: (a) => a.place, first: 'asc' },
   { key: 'severity', label: 'Severity', value: (a) => RANK[a.severity] },
   { key: 'location', label: 'Location' },
   { key: 'detections', label: 'Detections', num: true, value: (a) => a.detections },
@@ -31,6 +51,10 @@ export default function App() {
   const [recent, setRecent] = useState(0) // hours before the latest detection, 0 for any time
   const [minDetections, setMinDetections] = useState(0)
   const [sort, setSort] = useState({ key: 'rank', dir: 'asc' })
+  const [rankBy, setRankBy] = useState('total_frp')
+  const [region, setRegion] = useState('') // '' for the whole world, 'view' for the visible map, or a REGIONS name
+  const [bounds, setBounds] = useState(WORLD) // visible map area
+  const [view, setView] = useState(null)
 
   useEffect(() => {
     const load = () => {
@@ -46,13 +70,26 @@ export default function App() {
   // The filters apply to the map and to the table alike.
   const latest = summary ? time(summary.to) : 0
   const keep = (e) => RANK[e.severity] >= RANK[severity] && e.detections >= minDetections &&
-    (!recent || time(e.last_seen) >= latest - recent * 3600000)
-  const visible = useMemo(() => events.filter(keep), [events, severity, recent, minDetections, latest])
+    (!recent || time(e.last_seen) >= latest - recent * 3600000) && (!REGIONS[region] || inside(e, REGIONS[region]))
+  const visible = useMemo(() => events.filter(keep), [events, severity, recent, minDetections, latest, region])
+  // "Visible map" narrows the table only: the map already shows just that area.
+  const area = region === 'view' ? bounds : null
+  const ranked = useMemo(() => {
+    const value = COLUMNS.find((c) => c.key === rankBy).value
+    return alerts.filter((a) => keep(a) && (!area || inside(a, area)))
+      .sort((a, b) => value(b) - value(a) || a.rank - b.rank).map((a, i) => ({ ...a, place: i + 1 }))
+  }, [alerts, severity, recent, minDetections, latest, region, area, rankBy])
   const listed = useMemo(() => {
     const value = COLUMNS.find((c) => c.key === sort.key).value
     const sign = sort.dir === 'asc' ? 1 : -1
-    return alerts.filter(keep).sort((a, b) => sign * (value(a) - value(b)) || a.rank - b.rank)
-  }, [alerts, severity, recent, minDetections, latest, sort])
+    return [...ranked].sort((a, b) => sign * (value(a) - value(b)) || a.place - b.place)
+  }, [ranked, sort])
+  const rankLabel = RANK_BY.find((r) => r.key === rankBy).label
+  const pickRegion = (e) => {
+    setRegion(e.target.value); setPage(0)
+    if (e.target.value !== 'view') setView({ box: REGIONS[e.target.value] || WORLD })
+  }
+  const pickRank = (e) => { setRankBy(e.target.value); setSort({ key: 'rank', dir: 'asc' }); setPage(0) }
   const filter = (set) => (e) => { set(e.target.value === '' || isNaN(+e.target.value) ? e.target.value : +e.target.value); setPage(0) }
   const sortBy = (c) => {
     setSort(sort.key === c.key ? { key: c.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: c.first || 'desc' })
@@ -63,8 +100,8 @@ export default function App() {
   const points = useMemo(() => [...visible]
     .sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.radius_km - a.radius_km)
     .map((e) => ({
-      lat: e.lat, lon: e.lon, color: COLOR[e.severity], km: e.radius_km,
-      label: `Rank ${whole(e.rank)}: ${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}`,
+      id: e.id, lat: e.lat, lon: e.lon, color: COLOR[e.severity], km: e.radius_km,
+      label: `${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}, last seen ${e.last_seen.replace('T', ' ')}`,
     })), [visible])
 
   const pages = Math.max(1, Math.ceil(listed.length / PAGE))
@@ -91,6 +128,11 @@ export default function App() {
         </div>
       )}
       <div className="card row filters">
+        <label>Region <select value={region} onChange={pickRegion}>
+          <option value="">whole world</option>
+          {Object.keys(REGIONS).map((r) => <option key={r} value={r}>{r}</option>)}
+          <option value="view">visible map area</option>
+        </select></label>
         <label>Show <select value={severity} onChange={filter(setSeverity)}>
           <option value="low">any severity</option><option value="medium">medium and high</option><option value="high">high only</option>
         </select></label>
@@ -102,9 +144,15 @@ export default function App() {
           onChange={(e) => { setMinDetections(Math.max(0, +e.target.value || 0)); setPage(0) }} /> detections</label>
         <span>{whole(visible.length)} of {whole(events.length)} events on the map, {whole(listed.length)} of {whole(alerts.length)} alerts in the table</span>
       </div>
-      <MapView points={points} />
+      <MapView points={points} view={view} onMove={setBounds} />
       <div className="card">
-        <h2>Alerts</h2>
+        <div className="row head">
+          <h2>Alerts</h2>
+          <label className="filters">Rank by <select value={rankBy} onChange={pickRank}>
+            {RANK_BY.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select></label>
+        </div>
+        <p className="sub filters">Rank 1 is the top alert by {rankLabel} among those listed. Click a heading to reorder, or a row to see the event on the map.</p>
         <table>
           <thead><tr>{COLUMNS.map((c) => !c.value ? <th key={c.key}>{c.label}</th> : (
             <th key={c.key} className={`sort ${c.num ? 'num' : ''} ${sort.key === c.key ? 'on' : ''}`} onClick={() => sortBy(c)}>
@@ -112,12 +160,14 @@ export default function App() {
             </th>
           ))}</tr></thead>
           <tbody>{rows.map((a) => (
-            <tr key={a.id}>
-              <td className="num">{whole(a.rank)}</td>
+            <tr key={a.id} onClick={() => setView({ id: a.id, lat: a.lat, lon: a.lon, km: a.radius_km })}>
+              <td className="num">{whole(a.place)}</td>
               <td><span className={`tag ${a.severity === 'high' ? 'bad' : ''}`}>{a.severity}</span></td>
-              <td>{a.lat.toFixed(2)}, {a.lon.toFixed(2)}</td><td className="num">{whole(a.detections)}</td>
-              <td className="num">{whole(a.total_frp)}</td><td className="num">{a.radius_km.toFixed(1)} km</td>
-              <td>{a.last_seen.replace('T', ' ')}</td>
+              <td>{a.lat.toFixed(2)}, {a.lon.toFixed(2)}</td>
+              <td className={`num ${rankBy === 'detections' ? 'on' : ''}`}>{whole(a.detections)}</td>
+              <td className={`num ${rankBy === 'total_frp' ? 'on' : ''}`}>{whole(a.total_frp)}</td>
+              <td className={`num ${rankBy === 'radius_km' ? 'on' : ''}`}>{a.radius_km.toFixed(1)} km</td>
+              <td className={rankBy === 'last_seen' ? 'on' : ''}>{a.last_seen.replace('T', ' ')}</td>
             </tr>
           ))}</tbody>
         </table>
