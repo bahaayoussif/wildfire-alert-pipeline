@@ -15,23 +15,17 @@ const RANK_BY = [
   { key: 'radius_km', label: 'radius' },
   { key: 'last_seen', label: 'most recent' },
 ]
-// Regions are rough rectangles [west, south, east, north], not real borders, and overlap a little at the edges.
-const WORLD = [-170, -56, 180, 75]
-const REGIONS = {
-  'North and Central America': [-170, 7, -52, 84],
-  'South America': [-82, -57, -34, 13],
-  Europe: [-25, 36, 45, 72],
-  Africa: [-20, -36, 52, 37.5],
-  'Middle East': [26, 12, 63, 42],
-  Asia: [45, -11, 150, 78],
-  'Australia and Oceania': [110, -50, 180, -10],
-}
+const WORLD = [-170, -56, 180, 75] // [west, south, east, north]
+// The box around a set of events, for moving the map to a region or country.
+const boxAround = (list) => list.length ? [Math.min(...list.map((e) => e.lon)) - 1, Math.min(...list.map((e) => e.lat)) - 1,
+  Math.max(...list.map((e) => e.lon)) + 1, Math.max(...list.map((e) => e.lat)) + 1] : WORLD
 const inside = (e, [west, south, east, north]) => e.lat >= south && e.lat <= north &&
   (east - west >= 360 || [0, 360, -360].some((turn) => e.lon + turn >= west && e.lon + turn <= east)) // the map can be panned past 180
 // Sortable table columns.
 const COLUMNS = [
   { key: 'rank', label: 'Rank', num: true, value: (a) => a.place, first: 'asc' },
   { key: 'severity', label: 'Severity', value: (a) => RANK[a.severity] },
+  { key: 'country', label: 'Country' },
   { key: 'location', label: 'Location' },
   { key: 'detections', label: 'Detections', num: true, value: (a) => a.detections },
   { key: 'total_frp', label: 'Total MW', num: true, value: (a) => a.total_frp },
@@ -52,7 +46,8 @@ export default function App() {
   const [minDetections, setMinDetections] = useState(0)
   const [sort, setSort] = useState({ key: 'rank', dir: 'asc' })
   const [rankBy, setRankBy] = useState('total_frp')
-  const [region, setRegion] = useState('') // '' for the whole world, 'view' for the visible map, or a REGIONS name
+  const [region, setRegion] = useState('') // '' for the whole world, 'view' for the visible map, or a continent
+  const [country, setCountry] = useState('') // '' for any country
   const [bounds, setBounds] = useState(WORLD) // visible map area
   const [view, setView] = useState(null)
 
@@ -70,15 +65,20 @@ export default function App() {
   // The filters apply to the map and to the table alike.
   const latest = summary ? time(summary.to) : 0
   const keep = (e) => RANK[e.severity] >= RANK[severity] && e.detections >= minDetections &&
-    (!recent || time(e.last_seen) >= latest - recent * 3600000) && (!REGIONS[region] || inside(e, REGIONS[region]))
-  const visible = useMemo(() => events.filter(keep), [events, severity, recent, minDetections, latest, region])
+    (!recent || time(e.last_seen) >= latest - recent * 3600000) &&
+    (!region || region === 'view' || e.continent === region) && (!country || e.country === country)
+  const visible = useMemo(() => events.filter(keep), [events, severity, recent, minDetections, latest, region, country])
+  // Continents and countries that have events, from the country borders the backend checks each event against.
+  const regions = useMemo(() => [...new Set(events.map((e) => e.continent).filter(Boolean))].sort(), [events])
+  const countries = useMemo(() => [...new Set(events.filter((e) => e.country && (!region || region === 'view' || e.continent === region))
+    .map((e) => e.country))].sort(), [events, region])
   // "Visible map" narrows the table only: the map already shows just that area.
   const area = region === 'view' ? bounds : null
   const ranked = useMemo(() => {
     const value = COLUMNS.find((c) => c.key === rankBy).value
     return alerts.filter((a) => keep(a) && (!area || inside(a, area)))
       .sort((a, b) => value(b) - value(a) || a.rank - b.rank).map((a, i) => ({ ...a, place: i + 1 }))
-  }, [alerts, severity, recent, minDetections, latest, region, area, rankBy])
+  }, [alerts, severity, recent, minDetections, latest, region, country, area, rankBy])
   const listed = useMemo(() => {
     const value = COLUMNS.find((c) => c.key === sort.key).value
     const sign = sort.dir === 'asc' ? 1 : -1
@@ -86,8 +86,14 @@ export default function App() {
   }, [ranked, sort])
   const rankLabel = RANK_BY.find((r) => r.key === rankBy).label
   const pickRegion = (e) => {
-    setRegion(e.target.value); setPage(0)
-    if (e.target.value !== 'view') setView({ box: REGIONS[e.target.value] || WORLD })
+    const name = e.target.value
+    setRegion(name); setCountry(''); setPage(0)
+    if (name !== 'view') setView({ box: name ? boxAround(events.filter((x) => x.continent === name)) : WORLD })
+  }
+  const pickCountry = (e) => {
+    const name = e.target.value
+    setCountry(name); setPage(0)
+    if (name) setView({ box: boxAround(events.filter((x) => x.country === name)) })
   }
   const pickRank = (e) => { setRankBy(e.target.value); setSort({ key: 'rank', dir: 'asc' }); setPage(0) }
   const filter = (set) => (e) => { set(e.target.value === '' || isNaN(+e.target.value) ? e.target.value : +e.target.value); setPage(0) }
@@ -101,7 +107,7 @@ export default function App() {
     .sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.radius_km - a.radius_km)
     .map((e) => ({
       id: e.id, lat: e.lat, lon: e.lon, color: COLOR[e.severity], km: e.radius_km,
-      label: `${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}, last seen ${e.last_seen.replace('T', ' ')}`,
+      label: `${e.country || 'At sea'}: ${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}, last seen ${e.last_seen.replace('T', ' ')}`,
     })), [visible])
 
   const pages = Math.max(1, Math.ceil(listed.length / PAGE))
@@ -130,8 +136,12 @@ export default function App() {
       <div className="card row filters">
         <label>Region <select value={region} onChange={pickRegion}>
           <option value="">whole world</option>
-          {Object.keys(REGIONS).map((r) => <option key={r} value={r}>{r}</option>)}
+          {regions.map((r) => <option key={r} value={r}>{r}</option>)}
           <option value="view">visible map area</option>
+        </select></label>
+        <label>Country <select value={country} onChange={pickCountry}>
+          <option value="">any country</option>
+          {countries.map((c) => <option key={c} value={c}>{c}</option>)}
         </select></label>
         <label>Show <select value={severity} onChange={filter(setSeverity)}>
           <option value="low">any severity</option><option value="medium">medium and high</option><option value="high">high only</option>
@@ -163,6 +173,7 @@ export default function App() {
             <tr key={a.id} onClick={() => setView({ id: a.id, lat: a.lat, lon: a.lon, km: a.radius_km })}>
               <td className="num">{whole(a.place)}</td>
               <td><span className={`tag ${a.severity === 'high' ? 'bad' : ''}`}>{a.severity}</span></td>
+              <td>{a.country || 'At sea'}</td>
               <td>{a.lat.toFixed(2)}, {a.lon.toFixed(2)}</td>
               <td className={`num ${rankBy === 'detections' ? 'on' : ''}`}>{whole(a.detections)}</td>
               <td className={`num ${rankBy === 'total_frp' ? 'on' : ''}`}>{whole(a.total_frp)}</td>

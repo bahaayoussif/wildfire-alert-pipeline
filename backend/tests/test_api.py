@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from fastapi.testclient import TestClient
 
-from app import pipeline
+from app import geo, pipeline
 from app.main import SAMPLE, app
 
 client = TestClient(app)
@@ -36,6 +36,15 @@ def test_cluster_splits_the_same_place_burning_on_different_days():
     assert pipeline.cluster(df, eps_km=2, min_samples=3, window_hours=24).cluster.tolist() == [0] * 8
 
 
+def test_locate_uses_country_borders():
+    places = geo.locate([48.85, -23.55, 62.0, 55.75, 0.0, 51.95], [2.35, -46.63, 129.7, 37.6, -140.0, 1.35])
+    assert places[:2] == [("France", "Europe"), ("Brazil", "South America")]
+    assert places[2] == ("Russian Federation", "Asia") and places[3] == ("Russian Federation", "Europe")  # split at the Urals
+    assert places[4] == (None, None)  # open Pacific
+    assert places[5][0] == "United Kingdom"  # just off the coast still counts
+    assert geo.locate([], []) == []
+
+
 def test_load_handles_viirs_letters_and_modis_numbers(tmp_path):
     path = tmp_path / "f.csv"
     path.write_text("latitude,longitude,acq_date,acq_time,confidence,frp\n1,2,2024-08-15,0930,h,10\n3,4,2024-08-15,45,20,5\n")
@@ -53,6 +62,7 @@ def test_api_finds_the_sample_events(monkeypatch):
     frps = [e["total_frp"] for e in events]
     assert frps == sorted(frps, reverse=True)
     assert [e["rank"] for e in events] == list(range(1, len(events) + 1))
+    assert events[0]["country"] == "Australia" and events[0]["continent"] == "Oceania"
     alerts = client.get("/api/alerts", params={"min_severity": "high"}).json()["alerts"]
     assert alerts and all(a["severity"] == "high" and a["message"].startswith("HIGH") for a in alerts)
     assert alerts[0]["rank"] == 1

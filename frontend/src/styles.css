@@ -13,6 +13,7 @@ p { margin: 0; }
 .filters { color: var(--dim); font-size: 13px; }
 .filters select, .filters input { padding: 4px 8px; }
 .filters input { width: 80px; }
+.filters select { max-width: 220px; }
 th.sort { cursor: pointer; user-select: none; white-space: nowrap; }
 th.sort:hover, th.sort.on { color: var(--ink); }
 tbody tr { cursor: pointer; }

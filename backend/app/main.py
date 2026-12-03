@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import pipeline, sample
+from . import geo, pipeline, sample
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 REAL, SAMPLE = DATA / "detections.csv", DATA / "sample_detections.csv"
@@ -42,7 +42,9 @@ def events(eps_km: float, min_samples: int, window_hours: float) -> list[dict]:
     df = detections()  # clears the cached events when the file has changed
     key = (eps_km, min_samples, window_hours)
     if key not in _cache["events"]:
-        _cache["events"][key] = pipeline.summarise(pipeline.cluster(df, eps_km, min_samples, window_hours))
+        found = pipeline.summarise(pipeline.cluster(df, eps_km, min_samples, window_hours))
+        places = geo.locate([e["lat"] for e in found], [e["lon"] for e in found])
+        _cache["events"][key] = [{**e, "country": country, "continent": continent} for e, (country, continent) in zip(found, places)]
     return _cache["events"][key]
 
 
