@@ -10,6 +10,11 @@ p { margin: 0; }
 .row { display: flex; flex-direction: row; flex-wrap: wrap; gap: 12px; align-items: center; }
 .pager { justify-content: flex-end; color: var(--dim); font-size: 13px; }
 .pager button { padding: 4px 10px; }
+.filters { color: var(--dim); font-size: 13px; }
+.filters select, .filters input { padding: 4px 8px; }
+.filters input { width: 80px; }
+th.sort { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sort:hover, th.sort.on { color: var(--ink); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 button, select, input, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
 textarea { width: 100%; min-height: 120px; }

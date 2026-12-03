@@ -7,6 +7,17 @@ const COLOR = { high: '#c0392b', medium: '#d98a1f', low: '#2f6f4f' }
 const RANK = { low: 0, medium: 1, high: 2 }
 const PAGE = 50 // alert rows per page
 const whole = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 0 })
+const time = (iso) => Date.parse(iso + 'Z') // API times are UTC without a zone suffix
+// Sortable table columns. Rank is the event's position by total radiative power among all events.
+const COLUMNS = [
+  { key: 'rank', label: 'Rank', num: true, value: (a) => a.rank, first: 'asc' },
+  { key: 'severity', label: 'Severity', value: (a) => RANK[a.severity] },
+  { key: 'location', label: 'Location' },
+  { key: 'detections', label: 'Detections', num: true, value: (a) => a.detections },
+  { key: 'total_frp', label: 'Total MW', num: true, value: (a) => a.total_frp },
+  { key: 'radius_km', label: 'Radius', num: true, value: (a) => a.radius_km },
+  { key: 'last_seen', label: 'Last seen', value: (a) => time(a.last_seen) },
+]
 
 export default function App() {
   const [summary, setSummary] = useState(null)
@@ -16,6 +27,10 @@ export default function App() {
   const [hours, setHours] = useState(24)
   const [error, setError] = useState('')
   const [page, setPage] = useState(0)
+  const [severity, setSeverity] = useState('low') // lowest severity shown
+  const [recent, setRecent] = useState(0) // hours before the latest detection, 0 for any time
+  const [minDetections, setMinDetections] = useState(0)
+  const [sort, setSort] = useState({ key: 'rank', dir: 'asc' })
 
   useEffect(() => {
     const load = () => {
@@ -28,17 +43,33 @@ export default function App() {
     return () => clearInterval(id)
   }, [eps, hours])
 
+  // The filters apply to the map and to the table alike.
+  const latest = summary ? time(summary.to) : 0
+  const keep = (e) => RANK[e.severity] >= RANK[severity] && e.detections >= minDetections &&
+    (!recent || time(e.last_seen) >= latest - recent * 3600000)
+  const visible = useMemo(() => events.filter(keep), [events, severity, recent, minDetections, latest])
+  const listed = useMemo(() => {
+    const value = COLUMNS.find((c) => c.key === sort.key).value
+    const sign = sort.dir === 'asc' ? 1 : -1
+    return alerts.filter(keep).sort((a, b) => sign * (value(a) - value(b)) || a.rank - b.rank)
+  }, [alerts, severity, recent, minDetections, latest, sort])
+  const filter = (set) => (e) => { set(e.target.value === '' || isNaN(+e.target.value) ? e.target.value : +e.target.value); setPage(0) }
+  const sortBy = (c) => {
+    setSort(sort.key === c.key ? { key: c.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: c.first || 'desc' })
+    setPage(0)
+  }
+
   // Drawn in order, so the most severe events end up on top, and small ones on top of large ones.
-  const points = useMemo(() => [...events]
+  const points = useMemo(() => [...visible]
     .sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.radius_km - a.radius_km)
     .map((e) => ({
       lat: e.lat, lon: e.lon, color: COLOR[e.severity], km: e.radius_km,
-      label: `${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}`,
-    })), [events])
+      label: `Rank ${whole(e.rank)}: ${e.detections} detections within ${e.radius_km.toFixed(1)} km, ${whole(e.total_frp)} MW, ${e.severity}`,
+    })), [visible])
 
-  const pages = Math.max(1, Math.ceil(alerts.length / PAGE))
+  const pages = Math.max(1, Math.ceil(listed.length / PAGE))
   const shown = Math.min(page, pages - 1) // the list can shrink after a reload
-  const rows = alerts.slice(shown * PAGE, (shown + 1) * PAGE)
+  const rows = listed.slice(shown * PAGE, (shown + 1) * PAGE)
 
   return (
     <div className="page">
@@ -59,13 +90,30 @@ export default function App() {
           </select></label>
         </div>
       )}
+      <div className="card row filters">
+        <label>Show <select value={severity} onChange={filter(setSeverity)}>
+          <option value="low">any severity</option><option value="medium">medium and high</option><option value="high">high only</option>
+        </select></label>
+        <label>last seen <select value={recent} onChange={filter(setRecent)}>
+          <option value={0}>at any time</option>
+          {[6, 12, 24, 48].map((h) => <option key={h} value={h}>in the latest {h} hours of data</option>)}
+        </select></label>
+        <label>with at least <input type="number" min="0" value={minDetections || ''} placeholder="any"
+          onChange={(e) => { setMinDetections(Math.max(0, +e.target.value || 0)); setPage(0) }} /> detections</label>
+        <span>{whole(visible.length)} of {whole(events.length)} events on the map, {whole(listed.length)} of {whole(alerts.length)} alerts in the table</span>
+      </div>
       <MapView points={points} />
       <div className="card">
         <h2>Alerts</h2>
         <table>
-          <thead><tr><th>Severity</th><th>Location</th><th className="num">Detections</th><th className="num">Total MW</th><th className="num">Radius</th><th>Last seen</th></tr></thead>
+          <thead><tr>{COLUMNS.map((c) => !c.value ? <th key={c.key}>{c.label}</th> : (
+            <th key={c.key} className={`sort ${c.num ? 'num' : ''} ${sort.key === c.key ? 'on' : ''}`} onClick={() => sortBy(c)}>
+              {c.label}{sort.key === c.key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+            </th>
+          ))}</tr></thead>
           <tbody>{rows.map((a) => (
             <tr key={a.id}>
+              <td className="num">{whole(a.rank)}</td>
               <td><span className={`tag ${a.severity === 'high' ? 'bad' : ''}`}>{a.severity}</span></td>
               <td>{a.lat.toFixed(2)}, {a.lon.toFixed(2)}</td><td className="num">{whole(a.detections)}</td>
               <td className="num">{whole(a.total_frp)}</td><td className="num">{a.radius_km.toFixed(1)} km</td>
@@ -73,9 +121,10 @@ export default function App() {
             </tr>
           ))}</tbody>
         </table>
-        {alerts.length > PAGE && (
+        {!listed.length && <p className="sub">No alerts match the filters.</p>}
+        {listed.length > PAGE && (
           <div className="row pager">
-            <span>{whole(shown * PAGE + 1)} to {whole(shown * PAGE + rows.length)} of {whole(alerts.length)}</span>
+            <span>{whole(shown * PAGE + 1)} to {whole(shown * PAGE + rows.length)} of {whole(listed.length)}</span>
             <button className="ghost" disabled={shown === 0} onClick={() => setPage(shown - 1)}>Previous</button>
             <button className="ghost" disabled={shown >= pages - 1} onClick={() => setPage(shown + 1)}>Next</button>
           </div>

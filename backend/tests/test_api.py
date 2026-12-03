@@ -52,6 +52,8 @@ def test_api_finds_the_sample_events(monkeypatch):
     assert 5 <= len(events) <= 7 and events[0]["severity"] == "high"
     frps = [e["total_frp"] for e in events]
     assert frps == sorted(frps, reverse=True)
+    assert [e["rank"] for e in events] == list(range(1, len(events) + 1))
     alerts = client.get("/api/alerts", params={"min_severity": "high"}).json()["alerts"]
     assert alerts and all(a["severity"] == "high" and a["message"].startswith("HIGH") for a in alerts)
+    assert alerts[0]["rank"] == 1
     assert client.get("/api/alerts", params={"min_severity": "extreme"}).status_code == 422

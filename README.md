@@ -81,6 +81,7 @@ Real data, fetched on 2026-12-03 (`VIIRS_NOAA20_NRT`, world, 7 days, 27 November
 - `app/pipeline.py`: FIRMS loading, DBSCAN clustering on great-circle distance and acquisition time, event summaries, severity and alerts. Two detections are neighbours when they are within the grouping distance (default 5 km) and were acquired within the time window (default 24 hours) of each other, so a place that burns on separate days gives separate events while a fire that keeps burning stays one.
 - `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. `eps_km`, `window_hours` and `min_samples` are query parameters. The data file is re-read when it changes, and clustered events are kept per setting until then.
 - `scripts/fetch_firms.py`: downloads the latest detections, once or on a repeating interval.
+- The page: every event has a rank (1 is the highest total radiative power). Filters for severity, how recently the event was last seen, and minimum detections apply to both the map and the alerts table. Click a column heading to sort the table.
 
 ## Use real data
 

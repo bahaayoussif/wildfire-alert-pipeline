@@ -77,7 +77,7 @@ def severity(detections: int, total_frp: float) -> str:
 
 
 def summarise(labelled: pd.DataFrame) -> list[dict]:
-    """One row per fire event, most intense first."""
+    """One row per fire event, most intense first. rank 1 is the highest total FRP."""
     events = []
     for cid, g in labelled[labelled.cluster >= 0].groupby("cluster"):
         lat, lon = float(g.lat.mean()), float(g.lon.mean())
@@ -89,7 +89,8 @@ def summarise(labelled: pd.DataFrame) -> list[dict]:
             "first_seen": g.acquired.min().isoformat(), "last_seen": g.acquired.max().isoformat(),
             "severity": severity(len(g), total),
         })
-    return sorted(events, key=lambda e: -e["total_frp"])
+    events.sort(key=lambda e: -e["total_frp"])
+    return [{"rank": i, **e} for i, e in enumerate(events, start=1)]
 
 
 def alerts(events: list[dict], min_severity: str = "medium") -> list[dict]:
