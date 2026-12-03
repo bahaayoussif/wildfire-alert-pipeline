@@ -56,29 +56,30 @@ Measured on an Apple M1 Pro with Docker 29.9 (8 CPUs and 8 GB given to Docker).
 - Tests: 4 passed, on the host (Python 3.9.13, about 2 s once imports are cached) and inside the backend container (Python 3.12, 1 s).
 - `docker compose up --build` from a cold cache: about 60 s, most of it installing the Python packages. Images: backend 556 MB, frontend 50 MB.
 - Both containers start, and every endpoint answers with 200 both directly on port 8000 and through the nginx proxy on port 8080, in under 25 ms each on the bundled sample.
-- Bundled sample with default settings (5 km, 3 detections): 165 detections, 6 events (2 high, 2 medium, 2 low), 4 alerts at medium or above, 3,961 MW total.
+- Bundled sample with default settings (5 km, 24 hours, 3 detections): 165 detections, 6 events (2 high, 2 medium, 2 low), 4 alerts at medium or above, 3,961 MW total.
 - Clustering time on synthetic points spread over the globe (half in dense groups of about 50, half scattered), inside the container:
 
 | Detections | Cluster | Summarise | Events |
 |-----------:|--------:|----------:|-------:|
-| 10,000     | 0.05 s  | 0.02 s    | 100    |
-| 50,000     | 0.24 s  | 0.08 s    | 499    |
-| 100,000    | 0.56 s  | 0.16 s    | 999    |
-| 300,000    | 1.84 s  | 0.49 s    | 3,055  |
+| 10,000     | 0.09 s  | 0.02 s    | 100    |
+| 50,000     | 0.48 s  | 0.08 s    | 499    |
+| 100,000    | 1.14 s  | 0.16 s    | 999    |
+| 300,000    | 4.51 s  | 0.45 s    | 3,055  |
 
 The synthetic points are not real fire data; real detections are more tightly packed, which makes clustering slower, as the real run below shows.
 
 Real data, fetched on 2026-12-03 (`VIIRS_NOAA20_NRT`, world, 7 days, 27 November 00:00 to 3 December 09:46 UTC):
 
 - Download: 263,717 detections, 22 MB, in 7 to 26 s over two requests. One fetch used about 260 of the key's 5,000 transactions per 10 minutes.
-- 29,258 low-confidence detections are dropped before clustering. With default settings the remaining 234,459 form 13,543 events (1,789 high, 3,184 medium, 8,570 low) and 4,973 alerts at medium or above; 33,269 detections are left as isolated noise.
-- Through nginx in Docker: the first `/api/events` after a refresh took 4.9 s (3.1 MB response), repeats 0.2 s, `/api/alerts` 0.1 s. The backend container used about 320 MB of memory.
+- 29,258 low-confidence detections are dropped before clustering. With default settings (5 km, 24 hours) the remaining 234,459 form 16,144 events (1,681 high, 3,484 medium, 10,979 low) and 5,165 alerts at medium or above; 49,813 detections are left as isolated noise.
+- The time window changes the picture: 12 hours gives 20,555 events, 48 hours 14,747, and ignoring time altogether 13,543.
+- Through nginx in Docker: the first `/api/events` after a refresh took 6.8 s (3.7 MB response), repeats 0.25 s, `/api/alerts` 0.1 s. The backend container used about 370 MB of memory.
 - The scheduled refresh ran in Docker, and the backend picked up the new file without a restart.
 
 ## How it works
 
-- `app/pipeline.py`: FIRMS loading, DBSCAN clustering on great-circle distance, event summaries, severity and alerts.
-- `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. The data file is re-read when it changes, and clustered events are kept per setting until then.
+- `app/pipeline.py`: FIRMS loading, DBSCAN clustering on great-circle distance and acquisition time, event summaries, severity and alerts. Two detections are neighbours when they are within the grouping distance (default 5 km) and were acquired within the time window (default 24 hours) of each other, so a place that burns on separate days gives separate events while a fire that keeps burning stays one.
+- `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. `eps_km`, `window_hours` and `min_samples` are query parameters. The data file is re-read when it changes, and clustered events are kept per setting until then.
 - `scripts/fetch_firms.py`: downloads the latest detections, once or on a repeating interval.
 
 ## Use real data
@@ -100,8 +101,8 @@ The default source is `VIIRS_NOAA20_NRT`. FIRMS returns at most 5 days per reque
 ## What is real and what is not
 
 - The bundled detections are **invented, not real fires**. Downloaded detections are real.
-- Clustering is by distance only, not time. Over several days, detections from different days at the same place become one event, and neighbouring fires chain together: on the 7-day world run the largest event had 1,571 detections and the widest reached 99 km from its centre. Use fewer days for a picture of what is burning now.
-- The page was checked only as far as nginx serving the built files and the API calls behind it; the map itself was not checked in a browser, and it has not been tried with the 13,543 markers and 4,973 table rows of the real run.
+- Events still chain. Dense burning seen in a single satellite pass joins into one wide event, and a fire detected again within the time window stays one event for as long as it burns: with the defaults on the 7-day world run the largest event had 1,559 detections, the widest reached 67 km from its centre and the longest ran 145 hours. A shorter window or distance splits them further.
+- The page was checked only as far as nginx serving the built files and the API calls behind it; the map itself was not checked in a browser, and it has not been tried with the 16,144 markers and 5,165 table rows of the real run.
 - Alerts are shown in the page only. Sending them by email, SMS or webhook is the natural next step.
-- A week of global VIIRS data is hundreds of thousands of rows. The first request after each refresh, and after each change of the grouping distance, waits for clustering (about 5 s on the real run); restrict the area or the number of days for a more responsive demo.
+- A week of global VIIRS data is hundreds of thousands of rows. The first request after each refresh, and after each change of the grouping distance or time window, waits for clustering (about 7 s on the real run); restrict the area or the number of days for a more responsive demo.
 - Severity thresholds are simple fixed rules, not calibrated against burned-area data.

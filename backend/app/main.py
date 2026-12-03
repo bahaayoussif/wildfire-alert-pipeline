@@ -38,11 +38,11 @@ def detections():
     return _cache["df"]
 
 
-def events(eps_km: float, min_samples: int) -> list[dict]:
+def events(eps_km: float, min_samples: int, window_hours: float) -> list[dict]:
     df = detections()  # clears the cached events when the file has changed
-    key = (eps_km, min_samples)
+    key = (eps_km, min_samples, window_hours)
     if key not in _cache["events"]:
-        _cache["events"][key] = pipeline.summarise(pipeline.cluster(df, eps_km, min_samples))
+        _cache["events"][key] = pipeline.summarise(pipeline.cluster(df, eps_km, min_samples, window_hours))
     return _cache["events"][key]
 
 
@@ -54,14 +54,16 @@ def summary():
 
 
 @app.get("/api/events")
-def get_events(eps_km: float = Query(5, gt=0, le=100), min_samples: int = Query(3, ge=2, le=50)):
-    return {"events": events(eps_km, min_samples)}
+def get_events(eps_km: float = Query(5, gt=0, le=100), min_samples: int = Query(3, ge=2, le=50),
+               window_hours: float = Query(24, gt=0, le=240)):
+    return {"events": events(eps_km, min_samples, window_hours)}
 
 
 @app.get("/api/alerts")
 def get_alerts(eps_km: float = Query(5, gt=0, le=100), min_samples: int = Query(3, ge=2, le=50),
+               window_hours: float = Query(24, gt=0, le=240),
                min_severity: str = Query("medium", pattern="^(low|medium|high)$")):
-    return {"alerts": pipeline.alerts(events(eps_km, min_samples), min_severity)}
+    return {"alerts": pipeline.alerts(events(eps_km, min_samples, window_hours), min_severity)}
 
 
 @app.get("/api/detections")

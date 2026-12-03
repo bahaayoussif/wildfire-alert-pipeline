@@ -26,6 +26,16 @@ def test_cluster_groups_close_points_and_leaves_noise():
     assert events[0]["severity"] == "medium" and events[0]["radius_km"] < 2
 
 
+def test_cluster_splits_the_same_place_burning_on_different_days():
+    df = frame([(10.0 + i * 0.005, 20.0, 50.0) for i in range(8)])
+    df["acquired"] = [pd.Timestamp("2024-08-15 12:00")] * 4 + [pd.Timestamp("2024-08-18 12:00")] * 4
+    assert pipeline.cluster(df, eps_km=2, min_samples=3, window_hours=24).cluster.tolist() == [0] * 4 + [1] * 4
+    assert pipeline.cluster(df, eps_km=2, min_samples=3, window_hours=None).cluster.tolist() == [0] * 8
+    # passes 12 hours apart chain into one continuing event
+    df["acquired"] = [pd.Timestamp("2024-08-15 00:00") + pd.Timedelta(hours=12 * i) for i in range(8)]
+    assert pipeline.cluster(df, eps_km=2, min_samples=3, window_hours=24).cluster.tolist() == [0] * 8
+
+
 def test_load_handles_viirs_letters_and_modis_numbers(tmp_path):
     path = tmp_path / "f.csv"
     path.write_text("latitude,longitude,acq_date,acq_time,confidence,frp\n1,2,2024-08-15,0930,h,10\n3,4,2024-08-15,45,20,5\n")

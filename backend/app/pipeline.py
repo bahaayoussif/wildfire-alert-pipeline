@@ -1,5 +1,9 @@
 """Active-fire detections -> clustered fire events -> ranked alerts.
 
+Detections are grouped when they are close in both space and time, so a place
+that burns on two separate days gives two events, while a fire that keeps
+burning (or spreading) stays one event.
+
 Input is the NASA FIRMS CSV layout (latitude, longitude, acq_date, acq_time,
 confidence, frp). FRP is fire radiative power in megawatts: a proxy for intensity.
 """
@@ -9,7 +13,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.sparse import csr_matrix
 from sklearn.cluster import DBSCAN
+from sklearn.neighbors import radius_neighbors_graph, sort_graph_by_row_values
 
 EARTH_KM = 6371.0088
 CONFIDENCE = {"l": "low", "n": "nominal", "h": "high"}  # VIIRS letters; MODIS uses 0-100
@@ -34,16 +40,31 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2 * EARTH_KM * np.arcsin(np.sqrt(a))
 
 
-def cluster(df: pd.DataFrame, eps_km: float = 5.0, min_samples: int = 3, drop_low_confidence: bool = True) -> pd.DataFrame:
-    """Label each detection with a cluster id (-1 means isolated noise)."""
+def cluster(df: pd.DataFrame, eps_km: float = 5.0, min_samples: int = 3, window_hours: float | None = 24.0,
+            drop_low_confidence: bool = True) -> pd.DataFrame:
+    """Label each detection with a cluster id (-1 means isolated noise).
+
+    Two detections are neighbours when they are within eps_km of each other and
+    were acquired within window_hours of each other. window_hours=None ignores time.
+    """
     if drop_low_confidence:
         df = df[df.confidence != "low"]
     df = df.copy()
     if df.empty:
         df["cluster"] = []
         return df
-    model = DBSCAN(eps=eps_km / EARTH_KM, min_samples=min_samples, metric="haversine", algorithm="ball_tree")
-    df["cluster"] = model.fit_predict(np.radians(df[["lat", "lon"]].to_numpy()))
+    eps, points = eps_km / EARTH_KM, np.radians(df[["lat", "lon"]].to_numpy())
+    if window_hours is None:
+        model = DBSCAN(eps=eps, min_samples=min_samples, metric="haversine", algorithm="ball_tree")
+        df["cluster"] = model.fit_predict(points)
+        return df
+    # Every pair within eps_km, then drop the pairs that are too far apart in time.
+    near = radius_neighbors_graph(points, eps, mode="distance", metric="haversine", include_self=True).tocoo()
+    hours = df["acquired"].to_numpy().astype("datetime64[s]").astype("int64") / 3600
+    keep = np.abs(hours[near.row] - hours[near.col]) <= window_hours
+    graph = csr_matrix((near.data[keep], (near.row[keep], near.col[keep])), shape=near.shape)
+    graph = sort_graph_by_row_values(graph, warn_when_not_sorted=False)
+    df["cluster"] = DBSCAN(eps=eps, min_samples=min_samples, metric="precomputed").fit_predict(graph)
     return df
 
 

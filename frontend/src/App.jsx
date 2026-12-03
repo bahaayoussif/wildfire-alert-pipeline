@@ -10,18 +10,19 @@ export default function App() {
   const [events, setEvents] = useState([])
   const [alerts, setAlerts] = useState([])
   const [eps, setEps] = useState(5)
+  const [hours, setHours] = useState(24)
   const [error, setError] = useState('')
 
   useEffect(() => {
     const load = () => {
       get('/summary').then(setSummary).catch((e) => setError(e.message))
-      get(`/events?eps_km=${eps}`).then((r) => setEvents(r.events))
-      get(`/alerts?eps_km=${eps}`).then((r) => setAlerts(r.alerts))
+      get(`/events?eps_km=${eps}&window_hours=${hours}`).then((r) => setEvents(r.events))
+      get(`/alerts?eps_km=${eps}&window_hours=${hours}`).then((r) => setAlerts(r.alerts))
     }
     load()
     const id = setInterval(load, 60000) // pick up new detections once a minute
     return () => clearInterval(id)
-  }, [eps])
+  }, [eps, hours])
 
   const points = events.map((e) => ({
     lat: e.lat, lon: e.lon, color: COLOR[e.severity], radius: 6 + Math.sqrt(e.detections) * 2.5,
@@ -42,6 +43,8 @@ export default function App() {
           <Stat label="Total radiative power" value={`${summary.total_frp.toFixed(0)} MW`} />
           <label>Group detections within <select value={eps} onChange={(e) => setEps(+e.target.value)}>
             {[2, 5, 10, 25].map((k) => <option key={k} value={k}>{k} km</option>)}
+          </select> and <select value={hours} onChange={(e) => setHours(+e.target.value)}>
+            {[12, 24, 48, 72].map((h) => <option key={h} value={h}>{h} hours</option>)}
           </select></label>
         </div>
       )}
