@@ -7,7 +7,9 @@ h2 { margin: 0 0 8px; font-size: 16px; }
 p { margin: 0; }
 .sub { color: var(--dim); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.row { display: flex; flex-direction: row; flex-wrap: wrap; gap: 12px; align-items: center; }
+.pager { justify-content: flex-end; color: var(--dim); font-size: 13px; }
+.pager button { padding: 4px 10px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 button, select, input, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
 textarea { width: 100%; min-height: 120px; }

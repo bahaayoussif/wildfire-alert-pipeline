@@ -1,19 +1,36 @@
-// Leaflet map that draws circle markers. points: [{ lat, lon, radius, color, label }]
+// Leaflet map that draws circle markers. points: [{ lat, lon, color, label, km or radius }]
+// A point with km is drawn at its real size on the ground, but never smaller than MIN_PX,
+// so it stays visible when zoomed out. A point with radius keeps that size in pixels.
 import React, { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+
+const MIN_PX = 3
+const EQUATOR_M = 40075016.686
 
 export default function MapView({ points, center = [20, 0], zoom = 2 }) {
   const el = useRef(null)
   const map = useRef(null)
   const layer = useRef(null)
+  const fitted = useRef(false)
+
+  // Pixel radius of every marker for the current zoom.
+  const resize = () => {
+    const perMetre = (256 * 2 ** map.current.getZoom()) / EQUATOR_M
+    layer.current.eachLayer((m) => {
+      const p = m.options.point
+      if (p.km == null) return
+      m.setRadius(Math.max(MIN_PX, (p.km * 1000 * perMetre) / Math.cos((p.lat * Math.PI) / 180)))
+    })
+  }
 
   useEffect(() => {
-    map.current = L.map(el.current).setView(center, zoom)
+    map.current = L.map(el.current, { preferCanvas: true }).setView(center, zoom) // canvas copes with many markers
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map.current)
     layer.current = L.layerGroup().addTo(map.current)
+    map.current.on('zoomend', resize)
     return () => map.current.remove()
   }, [])
 
@@ -23,13 +40,18 @@ export default function MapView({ points, center = [20, 0], zoom = 2 }) {
     const latlngs = []
     points.forEach((p) => {
       const m = L.circleMarker([p.lat, p.lon], {
-        radius: p.radius || 6, color: p.color || '#2f6f4f', weight: 1, fillOpacity: 0.55,
+        radius: p.radius || 6, color: p.color || '#2f6f4f', weight: 1, fillOpacity: 0.55, point: p,
       })
       if (p.label) m.bindPopup(p.label)
       m.addTo(layer.current)
       latlngs.push([p.lat, p.lon])
     })
-    if (latlngs.length) map.current.fitBounds(latlngs, { padding: [30, 30], maxZoom: 14 })
+    // Fit once, on the first data. Later reloads keep wherever the user has moved the map.
+    if (latlngs.length && !fitted.current) {
+      fitted.current = true
+      map.current.fitBounds(latlngs, { padding: [30, 30], maxZoom: 14 })
+    }
+    resize()
   }, [points])
 
   return <div className="map" ref={el} />
