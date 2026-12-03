@@ -2,6 +2,7 @@
 
 The data file is re-read whenever it changes on disk, so running
 scripts/fetch_firms.py on a schedule keeps the API current without a restart.
+Clustered events are kept per setting until the file changes.
 """
 from __future__ import annotations
 
@@ -33,12 +34,16 @@ def detections():
         sample.make_sample(SAMPLE)
     stamp = (str(path), path.stat().st_mtime)
     if _cache.get("stamp") != stamp:
-        _cache.update(stamp=stamp, df=pipeline.load_detections(path))
+        _cache.update(stamp=stamp, df=pipeline.load_detections(path), events={})
     return _cache["df"]
 
 
 def events(eps_km: float, min_samples: int) -> list[dict]:
-    return pipeline.summarise(pipeline.cluster(detections(), eps_km, min_samples))
+    df = detections()  # clears the cached events when the file has changed
+    key = (eps_km, min_samples)
+    if key not in _cache["events"]:
+        _cache["events"][key] = pipeline.summarise(pipeline.cluster(df, eps_km, min_samples))
+    return _cache["events"][key]
 
 
 @app.get("/api/summary")

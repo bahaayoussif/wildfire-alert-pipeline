@@ -5,6 +5,23 @@ services:
     build: ./backend
     ports:
       - "8000:8000"
+    volumes:
+      - detections:/app/data
+
+  # Downloads real detections on a schedule. Needs FIRMS_MAP_KEY in the
+  # environment or in a .env file next to this one; without it this service
+  # exits and the backend keeps serving the bundled sample.
+  fetcher:
+    build: ./backend
+    command: sh -c "python scripts/fetch_firms.py --source $${FIRMS_SOURCE} --area $${FIRMS_AREA} --days $${FIRMS_DAYS} --every $${FIRMS_EVERY_MIN}"
+    environment:
+      FIRMS_MAP_KEY: ${FIRMS_MAP_KEY:-}
+      FIRMS_SOURCE: ${FIRMS_SOURCE:-VIIRS_NOAA20_NRT}
+      FIRMS_AREA: ${FIRMS_AREA:-world}
+      FIRMS_DAYS: ${FIRMS_DAYS:-7}
+      FIRMS_EVERY_MIN: ${FIRMS_EVERY_MIN:-30}
+    volumes:
+      - detections:/app/data
 
   frontend:
     build: ./frontend
@@ -12,3 +29,6 @@ services:
       - "8080:80"
     depends_on:
       - backend
+
+volumes:
+  detections:

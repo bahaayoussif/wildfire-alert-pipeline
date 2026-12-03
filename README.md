@@ -42,6 +42,13 @@ docker compose up --build
 
 Open http://localhost:8080 (API docs at http://localhost:8000/docs).
 
+Without a FIRMS key this serves the bundled sample. With `FIRMS_MAP_KEY` set in
+the environment, or in a `.env` file next to `docker-compose.yml` (git-ignored),
+the `fetcher` service downloads real detections at start-up and again every
+30 minutes into a volume shared with the backend. Optional settings, with their
+defaults: `FIRMS_SOURCE=VIIRS_NOAA20_NRT`, `FIRMS_AREA=world`, `FIRMS_DAYS=7`,
+`FIRMS_EVERY_MIN=30`.
+
 ## Measured
 
 Measured on an Apple M1 Pro with Docker 29.9 (8 CPUs and 8 GB given to Docker).
@@ -59,13 +66,20 @@ Measured on an Apple M1 Pro with Docker 29.9 (8 CPUs and 8 GB given to Docker).
 | 100,000    | 0.56 s  | 0.16 s    | 999    |
 | 300,000    | 1.84 s  | 0.49 s    | 3,055  |
 
-The synthetic points are not real fire data; real detections are more tightly packed, which can make clustering slower.
+The synthetic points are not real fire data; real detections are more tightly packed, which makes clustering slower, as the real run below shows.
+
+Real data, fetched on 2026-12-03 (`VIIRS_NOAA20_NRT`, world, 7 days, 27 November 00:00 to 3 December 09:46 UTC):
+
+- Download: 263,717 detections, 22 MB, in 7 to 26 s over two requests. One fetch used about 260 of the key's 5,000 transactions per 10 minutes.
+- 29,258 low-confidence detections are dropped before clustering. With default settings the remaining 234,459 form 13,543 events (1,789 high, 3,184 medium, 8,570 low) and 4,973 alerts at medium or above; 33,269 detections are left as isolated noise.
+- Through nginx in Docker: the first `/api/events` after a refresh took 4.9 s (3.1 MB response), repeats 0.2 s, `/api/alerts` 0.1 s. The backend container used about 320 MB of memory.
+- The scheduled refresh ran in Docker, and the backend picked up the new file without a restart.
 
 ## How it works
 
 - `app/pipeline.py`: FIRMS loading, DBSCAN clustering on great-circle distance, event summaries, severity and alerts.
-- `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. The data file is re-read when it changes.
-- `scripts/fetch_firms.py`: downloads the latest detections.
+- `app/main.py`: `GET /api/summary`, `/api/events`, `/api/alerts`, `/api/detections`. The data file is re-read when it changes, and clustered events are kept per setting until then.
+- `scripts/fetch_firms.py`: downloads the latest detections, once or on a repeating interval.
 
 ## Use real data
 
@@ -75,17 +89,19 @@ Request a free map key from **NASA FIRMS**, then:
 
 ```bash
 cd backend
-FIRMS_MAP_KEY=your_key python scripts/fetch_firms.py --source VIIRS_SNPP_NRT --days 1
+FIRMS_MAP_KEY=your_key python scripts/fetch_firms.py --days 7
 uvicorn app.main:app --reload
 ```
 
-Run the fetch script on a schedule (for example every 15 minutes with cron). The API picks up the new file without a restart, and the page refreshes every minute.
+Add `--every 30` to keep the script running and refresh every 30 minutes, or run it from cron. With Docker the `fetcher` service does this for you. The API picks up the new file without a restart, and the page refreshes every minute. If a refresh fails, the previous file is kept.
+
+The default source is `VIIRS_NOAA20_NRT`. FIRMS returns at most 5 days per request, so longer ranges are fetched in several requests. On 2026-12-03 `VIIRS_SNPP_NRT` had no data after 2026-11-02 and returned only a header row; the FIRMS data availability page shows which sources are current.
 
 ## What is real and what is not
 
-- The bundled detections are **invented, not real fires**.
-- `fetch_firms.py` has not been run against the live FIRMS API (no map key was available); check the FIRMS API page if its URL pattern has changed.
-- The page was checked only as far as nginx serving the built files and the API calls behind it; the map itself was not checked in a browser.
+- The bundled detections are **invented, not real fires**. Downloaded detections are real.
+- Clustering is by distance only, not time. Over several days, detections from different days at the same place become one event, and neighbouring fires chain together: on the 7-day world run the largest event had 1,571 detections and the widest reached 99 km from its centre. Use fewer days for a picture of what is burning now.
+- The page was checked only as far as nginx serving the built files and the API calls behind it; the map itself was not checked in a browser, and it has not been tried with the 13,543 markers and 4,973 table rows of the real run.
 - Alerts are shown in the page only. Sending them by email, SMS or webhook is the natural next step.
-- A global day of VIIRS data can be hundreds of thousands of rows. Events are recomputed on every `/api/events` and `/api/alerts` request (only the loaded file is cached), which took about 2.3 s per request at 300,000 synthetic rows, so restrict the area for a responsive demo.
+- A week of global VIIRS data is hundreds of thousands of rows. The first request after each refresh, and after each change of the grouping distance, waits for clustering (about 5 s on the real run); restrict the area or the number of days for a more responsive demo.
 - Severity thresholds are simple fixed rules, not calibrated against burned-area data.

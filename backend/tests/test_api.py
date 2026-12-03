@@ -3,7 +3,7 @@ import pandas as pd
 from fastapi.testclient import TestClient
 
 from app import pipeline
-from app.main import app
+from app.main import SAMPLE, app
 
 client = TestClient(app)
 
@@ -34,7 +34,8 @@ def test_load_handles_viirs_letters_and_modis_numbers(tmp_path):
     assert str(df.acquired[1]) == "2024-08-15 00:45:00"
 
 
-def test_api_finds_the_sample_events():
+def test_api_finds_the_sample_events(monkeypatch):
+    monkeypatch.setenv("DETECTIONS_CSV", str(SAMPLE))  # ignore any downloaded data/detections.csv
     s = client.get("/api/summary").json()
     assert s["is_sample"] and s["detections"] > 100
     events = client.get("/api/events").json()["events"]
