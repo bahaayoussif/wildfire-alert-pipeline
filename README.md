@@ -102,7 +102,11 @@ The default source is `VIIRS_NOAA20_NRT`. FIRMS returns at most 5 days per reque
 
 - The bundled detections are **invented, not real fires**. Downloaded detections are real.
 - Events still chain. Dense burning seen in a single satellite pass joins into one wide event, and a fire detected again within the time window stays one event for as long as it burns: with the defaults on the 7-day world run the largest event had 1,559 detections, the widest reached 67 km from its centre and the longest ran 145 hours. A shorter window or distance splits them further.
-- The page was checked only as far as nginx serving the built files and the API calls behind it; the map itself was not checked in a browser, and it has not been tried with the 16,144 markers and 5,165 table rows of the real run.
+- The page was checked in headless Chrome on the real run: it loads without errors, draws all 16,144 markers and 5,165 alert rows, and both dropdowns work. At that volume it is hard to use, though:
+  - Markers are sized in screen pixels, not kilometres, and small events are drawn on top of large ones, so the world view is one overlapping blob.
+  - The map jumps back to the full view on every one-minute reload, losing any zoom.
+  - The alerts table is not paged, which makes the page about 187,000 pixels tall.
+  - The four summary figures stack vertically instead of sitting in a row.
 - Alerts are shown in the page only. Sending them by email, SMS or webhook is the natural next step.
 - A week of global VIIRS data is hundreds of thousands of rows. The first request after each refresh, and after each change of the grouping distance or time window, waits for clustering (about 7 s on the real run); restrict the area or the number of days for a more responsive demo.
 - Severity thresholds are simple fixed rules, not calibrated against burned-area data.
